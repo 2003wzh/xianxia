@@ -9,6 +9,38 @@ var _sword_art := SwordArtFX.new()   # 万剑归宗剑阵 / 飞剑落地墨溅�
 
 var world_root: Node2D
 var camera_shake := 0.0
+var camera_punch := 0.0   # 镜头瞬间推近量（0.05 = 放大 5%），由 WorldStage 应用到 cam.zoom，按真实时间回弹
+
+# 打击感补充：全屏闪白、压暗背景、冲击波扭曲（见 punch_camera / flash_screen / dim_world / spawn_shockwave）
+const SHOCKWAVE_SHADER := """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
+void fragment() {
+	vec2 c = UV - vec2(0.5);
+	float d = length(c) * 2.0;
+	float prog = COLOR.r;
+	float strength = COLOR.g;
+	float band = 0.16;
+	float ring = smoothstep(prog - band, prog, d) * (1.0 - smoothstep(prog, prog + band * 0.35, d));
+	vec2 dir = d > 0.0001 ? c / (d * 0.5) : vec2(0.0);
+	vec2 off = dir * ring * strength * 0.022;
+	vec3 col = texture(screen_tex, SCREEN_UV - off).rgb;
+	col += vec3(0.35, 0.65, 0.62) * ring * strength * 0.35;
+	COLOR = vec4(col, ring > 0.002 ? 1.0 : 0.0);
+}
+"""
+var _waves: Array[Dictionary] = []
+var _wave_node: Node2D
+var _flash_layer: CanvasLayer
+var _flash_rect: ColorRect
+var _flash_t := 0.0
+var _flash_life := 0.0
+var _flash_peak := 0.0
+var _flash_color := Color.WHITE
+var _dim_node: Node2D
+var _dim_t := 0.0
+var _dim_life := 0.0
+var _dim_peak := 0.0
 var _hitstop_left := 0.0
 var _slowmo_left := 0.0
 var _slowmo_scale := 0.25
@@ -25,6 +57,8 @@ var _bolts: Array[Dictionary] = []        # 紫白锯齿连锁闪电
 var _ice_spikes: Array[Dictionary] = []   # 破土玄冰锥
 var _sky_swords: Array[Dictionary] = []   # 万剑归宗天降实质像素飞剑
 const SKY_SWORD_LINGER := 0.75            # 飞剑落地后插在地上颤鸣、淡出的时长（只影响画面）
+const SKY_SWORD_GATHER := 0.26            # 飞剑先在高空列阵蓄势的时长（落地判定随之推后）
+const SKY_SWORD_DIVE := 0.07              # 蓄势结束后极速贯下的时长
 var _projectiles: Array[Dictionary] = []  # 回旋飞剑/分光剑影/冰棱/火弹
 var _strikes: Array[Dictionary] = []      # 霜天绝灭印 / 预警天降轰击
 var _float_texts: Array[Dictionary] = []  # 高清锐利飘字
@@ -89,6 +123,12 @@ func clear_all() -> void:
 	_hitstop_left = 0.0
 	_slowmo_left = 0.0
 	camera_shake = 0.0
+	camera_punch = 0.0
+	_waves.clear()
+	_flash_life = 0.0
+	_dim_life = 0.0
+	if is_instance_valid(_flash_rect):
+		_flash_rect.visible = false
 	Engine.time_scale = 1.0
 	queue_redraw()
 	if is_instance_valid(_vfx_top):
@@ -146,6 +186,8 @@ func _process_impl(delta: float) -> void:
 		Engine.time_scale = 1.0
 
 	camera_shake = maxf(0.0, camera_shake - real_dt * 30.0)
+	camera_punch = maxf(0.0, camera_punch - real_dt * maxf(0.12, camera_punch * 7.0))
+	_update_juice(delta, real_dt)
 	if _mind_art != null and not _mind_art.advance(self, delta):
 		_mind_art = null
 	if not _sword_art.is_empty():
@@ -334,6 +376,35 @@ func _ensure_vfx_layers() -> void:
 	_text_layer.material = tmat
 	add_child(_text_layer)
 	_text_layer.draw.connect(_draw_text_layer)
+	# 压暗层：压在人物之上、特效之下
+	_dim_node = Node2D.new()
+	_dim_node.z_as_relative = false
+	_dim_node.z_index = 19
+	_dim_node.visible = false
+	add_child(_dim_node)
+	_dim_node.draw.connect(_draw_dim)
+	# 冲击波扭曲层：读取屏幕画面做径向偏移
+	_wave_node = Node2D.new()
+	var wmat := ShaderMaterial.new()
+	var wsh := Shader.new()
+	wsh.code = SHOCKWAVE_SHADER
+	wmat.shader = wsh
+	_wave_node.material = wmat
+	_wave_node.visible = false
+	add_child(_wave_node)
+	_wave_node.draw.connect(_draw_waves)
+	# 全屏闪白：在迷雾之上、界面之下
+	_flash_layer = CanvasLayer.new()
+	_flash_layer.layer = 6
+	add_child(_flash_layer)
+	_flash_rect = ColorRect.new()
+	_flash_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fmat := CanvasItemMaterial.new()
+	fmat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	_flash_rect.material = fmat
+	_flash_rect.visible = false
+	_flash_layer.add_child(_flash_rect)
 
 
 # 播放一段序列帧特效。opts: rot / scale(float|Vector2) / color / life / loop / ground / follow(Node2D) / off / vel /
@@ -389,6 +460,7 @@ func _draw_vfx_layer(ground: bool) -> void:
 	var ci: Node2D = _vfx_ground if ground else _vfx_top
 	if _mind_art != null:
 		_mind_art.draw_layer(ci, ground)
+	_draw_sky_sword_glow(ci, ground)
 	_sword_art.draw_glow(ci, ground)
 	for v in _vfx:
 		if bool(v["ground"]) != ground or float(v["t"]) < 0.0:
@@ -424,6 +496,88 @@ func _draw_vfx_layer(ground: bool) -> void:
 
 func add_shake(amount: float) -> void:
 	camera_shake = minf(16.0, camera_shake + amount)
+
+
+# ================= 打击感：镜头推近 / 闪白 / 压暗 / 冲击波扭曲 =================
+
+func punch_camera(amount: float) -> void:
+	camera_punch = minf(0.12, maxf(camera_punch, amount))
+
+
+# 全屏一闪（加色，按真实时间衰减，不受顿帧影响）
+func flash_screen(color: Color, peak := 0.6, life := 0.12) -> void:
+	_ensure_vfx_layers()
+	_flash_color = color
+	_flash_peak = peak
+	_flash_life = life
+	_flash_t = 0.0
+
+
+# 人物和地面压暗，特效层不受影响（大招蓄势时用）
+func dim_world(peak := 0.45, life := 1.0) -> void:
+	_ensure_vfx_layers()
+	_dim_peak = peak
+	_dim_life = life
+	_dim_t = 0.0
+
+
+# 冲击波：一圈向外扩散的屏幕扭曲环（透视压扁）
+func spawn_shockwave(pos: Vector2, radius: float, strength := 1.0, life := 0.4) -> void:
+	_ensure_vfx_layers()
+	if _waves.size() >= 12:
+		return
+	_waves.append({"pos": pos, "r": radius, "str": strength, "t": 0.0, "life": life})
+
+
+func _update_juice(delta: float, real_dt: float) -> void:
+	for i in range(_waves.size() - 1, -1, -1):
+		var w: Dictionary = _waves[i]
+		w["t"] = float(w["t"]) + delta
+		if float(w["t"]) >= float(w["life"]):
+			_waves.remove_at(i)
+	if _flash_life > 0.0:
+		_flash_t += real_dt
+		var a := _flash_peak * clampf(1.0 - _flash_t / _flash_life, 0.0, 1.0)
+		if is_instance_valid(_flash_rect):
+			_flash_rect.visible = a > 0.002
+			_flash_rect.color = Color(_flash_color.r, _flash_color.g, _flash_color.b, a)
+		if _flash_t >= _flash_life:
+			_flash_life = 0.0
+	if _dim_life > 0.0:
+		_dim_t += delta
+		if _dim_t >= _dim_life:
+			_dim_life = 0.0
+	if is_instance_valid(_wave_node):
+		_wave_node.visible = not _waves.is_empty()
+		if _wave_node.visible:
+			_wave_node.queue_redraw()
+	if is_instance_valid(_dim_node):
+		_dim_node.visible = _dim_life > 0.0
+		if _dim_node.visible:
+			_dim_node.queue_redraw()
+
+
+func _draw_waves() -> void:
+	for w in _waves:
+		var u := clampf(float(w["t"]) / float(w["life"]), 0.0, 1.0)
+		var prog := 1.0 - (1.0 - u) * (1.0 - u)
+		var r := float(w["r"])
+		var p: Vector2 = w["pos"]
+		var col := Color(prog, float(w["str"]) * (1.0 - u), 0.0, 1.0)
+		var pts := PackedVector2Array([p + Vector2(-r, -r * 0.5), p + Vector2(r, -r * 0.5), p + Vector2(r, r * 0.5), p + Vector2(-r, r * 0.5)])
+		var uvs := PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+		_wave_node.draw_polygon(pts, PackedColorArray([col, col, col, col]), uvs)
+
+
+func _draw_dim() -> void:
+	var u := clampf(_dim_t / maxf(0.01, _dim_life), 0.0, 1.0)
+	var a := _dim_peak * minf(clampf(u / 0.25, 0.0, 1.0), clampf((1.0 - u) / 0.3, 0.0, 1.0))
+	var center := global_position
+	var cam: Variant = world_root.get("cam") if world_root != null else null
+	if cam is Camera2D:
+		center = (cam as Camera2D).get_screen_center_position()
+	var half := get_viewport_rect().size
+	_dim_node.draw_rect(Rect2(center - half, half * 2.0), Color(0.02, 0.03, 0.06, a))
 
 
 var debug_hitstop_count := 0
@@ -644,13 +798,17 @@ func spawn_ice_spike(pos: Vector2, owner_node: Node2D, team: int, dmg: float, po
 
 # 天降实质像素飞剑（万剑归宗·引！）
 func spawn_sky_sword(pos: Vector2, owner_node: Node2D, team: int, dmg: float, poise_dmg := 26.0, delay := 0.24, force_crit := false, return_boomerang := false) -> void:
+	# 空中列阵点：目标正上方偏左右，剑尖锁定落点，蓄势后斜贯而下
+	var hover := pos + Vector2(randf_range(-70.0, 70.0), -randf_range(230.0, 275.0))
 	_sky_swords.append({
 		"pos": pos,
+		"hover": hover,
+		"appear": delay * 0.6,
 		"owner": owner_node,
 		"team": team,
 		"dmg": dmg,
 		"poise_dmg": poise_dmg,
-		"fall_t": delay,
+		"fall_t": delay + SKY_SWORD_GATHER,
 		"force_crit": force_crit,
 		"return_boomerang": return_boomerang,
 		"tex": AssetDB.tex("icons/w-liuguang.png"),
@@ -901,6 +1059,9 @@ func __land_sky_sword_kind_impl(ss: Dictionary) -> void:
 	spawn_dir_sparks(pos + Vector2(0, -12), Vector2.UP, 12, Color(0.62, 0.98, 0.98), 185.0, 1.2)
 	spawn_ground_scar(pos, "slash", 22.0, 2.6)
 	_sword_art.spawn_sword_impact(pos, 1.0)
+	spawn_shockwave(pos, 110.0, 0.8, 0.32)
+	punch_camera(0.025)
+	trigger_hitstop(0.03)
 	for actor in _get_combatants():
 		if not is_instance_valid(actor) or bool(actor.get("is_dead")) or int(actor.get("team_id")) == team:
 			continue
@@ -1142,6 +1303,73 @@ func _draw() -> void:
 	PerfProbe.add("fx绘制", _pp)
 
 
+# 飞剑当前姿态：位置、朝向、缩放、透明度与所处阶段（gather 列阵 / dive 贯下 / stuck 插地）
+func _sky_sword_state(ss: Dictionary) -> Dictionary:
+	var pos: Vector2 = ss["pos"]
+	var hover: Vector2 = ss["hover"]
+	var t := float(ss["t"])
+	var ft := float(ss["fall_t"])
+	var appear := float(ss["appear"])
+	if t < appear:
+		return {}
+	var dive_start := ft - SKY_SWORD_DIVE
+	var aim := (pos - hover).normalized()
+	var rot := PI * 0.75 + (aim.angle() - PI * 0.5)
+	if t < dive_start:
+		var gu := clampf((t - appear) / maxf(0.01, dive_start - appear), 0.0, 1.0)
+		return {"phase": "gather", "gu": gu, "at": hover + Vector2(0, sin(t * 18.0) * 2.0) - aim * 10.0 * gu,
+			"rot": rot, "scale": Vector2(1.12, 1.12), "alpha": 1.0, "aim": aim}
+	if t < ft:
+		var du := clampf((t - dive_start) / SKY_SWORD_DIVE, 0.0, 1.0)
+		return {"phase": "dive", "du": du, "at": hover.lerp(pos + Vector2(0, -16), du * du),
+			"rot": rot, "scale": Vector2(1.12, 1.7), "alpha": 1.0, "aim": aim}
+	var lt := t - ft
+	var quiver := sin(lt * 46.0) * 0.07 * exp(-lt * 7.0)
+	return {"phase": "stuck", "lt": lt, "at": pos + Vector2(0, -16), "rot": rot + quiver, "scale": Vector2(1.12, 1.12),
+		"alpha": clampf(1.0 - (lt - 0.30) / (SKY_SWORD_LINGER - 0.30), 0.0, 1.0), "aim": aim}
+
+
+# 飞剑光效（加色层）：列阵时的剑身光晕与锁定细线、现身闪光；贯下时的柔光剑虹；地面落点光圈
+func _draw_sky_sword_glow(ci: CanvasItem, ground: bool) -> void:
+	for ss in _sky_swords:
+		var st := _sky_sword_state(ss)
+		if st.is_empty():
+			continue
+		var pos: Vector2 = ss["pos"]
+		var hover: Vector2 = ss["hover"]
+		var phase := String(st["phase"])
+		var at: Vector2 = st["at"]
+		if ground:
+			if phase == "gather":
+				var gu := float(st["gu"])
+				ci.draw_set_transform(pos, 0.0, Vector2(1.0, 0.5))
+				ci.draw_arc(Vector2.ZERO, 36.0 * (1.0 - 0.6 * gu), 0.0, TAU, 32, Color(1.4, 2.3, 2.2, 0.4 + 0.6 * gu), 2.4)
+				ci.draw_texture_rect(SwordArtFX.soft_dot(), Rect2(-20, -20, 40, 40), false, Color(0.5, 1.0, 0.95, 0.5 * gu))
+				ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			continue
+		var aim: Vector2 = st["aim"]
+		var mid := at + aim * 12.0
+		match phase:
+			"gather":
+				var gu := float(st["gu"])
+				var pop := clampf(1.0 - (float(ss["t"]) - float(ss["appear"])) / 0.09, 0.0, 1.0)
+				SwordArtFX.glow_beam(ci, at, pos, 6.0, Color(0.6, 1.4, 1.35, 0.12 + 0.3 * gu))
+				SwordArtFX.glow_dot(ci, mid, 30.0 + 10.0 * gu, Color(0.5, 1.1, 1.05, 0.35 + 0.45 * gu))
+				if pop > 0.0:
+					SwordArtFX.glow_dot(ci, mid, 50.0 * pop, Color(2.0, 2.6, 2.5, pop))
+			"dive":
+				SwordArtFX.glow_beam(ci, hover, at, 34.0, Color(0.5, 1.3, 1.25, 0.9))
+				SwordArtFX.glow_beam(ci, hover.lerp(at, 0.25), at, 10.0, Color(2.4, 3.0, 2.9, 1.0))
+				SwordArtFX.glow_dot(ci, at, 36.0, Color(1.6, 2.4, 2.3, 0.9))
+			"stuck":
+				var lt := float(st["lt"])
+				var trail := clampf(1.0 - lt / 0.18, 0.0, 1.0)
+				if trail > 0.0:
+					SwordArtFX.glow_beam(ci, hover, at, 34.0 * trail, Color(0.5, 1.3, 1.25, 0.9 * trail))
+					SwordArtFX.glow_beam(ci, hover.lerp(at, 0.5), at, 8.0 * trail, Color(2.4, 3.0, 2.9, trail))
+				SwordArtFX.glow_dot(ci, mid, 26.0, Color(0.4, 0.9, 0.85, 0.5 * float(st["alpha"])))
+
+
 func _draw_impl() -> void:
 	# 0. 地面焦痕/冰裂/刀痕
 	for sc in _scars:
@@ -1237,47 +1465,17 @@ func _draw_impl() -> void:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			# 巨大冰晶砸落核心
 
-	# 6. 万剑归宗 · 天降实质像素飞剑（天穹剑隙闪光 → 拖着残影贯下 → 插地颤鸣后消散）
+	# 6. 万剑归宗 · 天降飞剑剑身（光效在 _draw_sky_sword_glow 的加色层里画）
 	for ss in _sky_swords:
-		var pos: Vector2 = ss["pos"]
-		var t: float = float(ss["t"])
-		var ft: float = float(ss["fall_t"])
-		var u := clampf(t / maxf(0.01, ft), 0.0, 1.0)
-		var landed_t := maxf(0.0, t - ft)
-		var al := 1.0 if t < ft else clampf(1.0 - (landed_t - 0.30) / (SKY_SWORD_LINGER - 0.30), 0.0, 1.0)
-		var y_cur := lerpf(pos.y - 250.0, pos.y - 16.0, u * u)
-		# 地面剑印落点预警（落地后收起）
-		if t < ft:
-			draw_set_transform(pos, 0.0, Vector2(1.0, 0.55))
-			draw_arc(Vector2.ZERO, 24.0 * (1.2 - 0.3 * u), 0.0, TAU, 24, Color(0.54, 0.96, 0.95, 0.82), 2.2)
-			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-			# 天穹剑隙：飞剑现身处一点四芒星闪光
-			var glint := clampf(1.0 - u * 1.6, 0.0, 1.0)
-			if glint > 0.0:
-				var gp := Vector2(pos.x, pos.y - 262.0)
-				var gl := 16.0 * glint + 6.0
-				draw_line(gp + Vector2(-gl, 0), gp + Vector2(gl, 0), Color(0.80, 1.0, 0.98, glint), 2.0)
-				draw_line(gp + Vector2(0, -gl * 1.6), gp + Vector2(0, gl * 1.6), Color(0.80, 1.0, 0.98, glint), 2.0)
-				draw_circle(gp, 4.0 * glint + 1.0, Color(1.0, 1.0, 0.94, glint))
-			# 垂直剑虹光柱
-			draw_line(Vector2(pos.x, y_cur - 75.0), Vector2(pos.x, y_cur + 12.0), Color(0.45, 0.94, 0.96, 0.65), 11.0)
-			draw_line(Vector2(pos.x, y_cur - 60.0), Vector2(pos.x, y_cur + 12.0), Color(0.98, 1.0, 1.0, 0.90), 4.0)
 		var tex: Texture2D = ss["tex"]
 		if tex == null:
 			continue
+		var st := _sky_sword_state(ss)
+		if st.is_empty():
+			continue
 		var sz := tex.get_size()
-		if t < ft:
-			# 下落残影：越往上越淡，速度越快拉得越开
-			for k in range(1, 4):
-				var gy := y_cur - float(k) * (10.0 + 26.0 * u)
-				draw_set_transform(Vector2(pos.x, gy), PI * 0.75, Vector2(1.12, 1.12))
-				draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(0.55, 1.0, 0.96, 0.42 / float(k)))
-			draw_set_transform(Vector2(pos.x, y_cur), PI * 0.75, Vector2(1.12, 1.12))
-		else:
-			# 插地颤鸣：落地后剑身左右快速抖动、逐渐停稳，再淡去
-			var quiver := sin(landed_t * 46.0) * 0.07 * exp(-landed_t * 7.0)
-			draw_set_transform(Vector2(pos.x, y_cur), PI * 0.75 + quiver, Vector2(1.12, 1.12))
-		draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(1.15, 1.22, 1.25, al))
+		draw_set_transform(st["at"], float(st["rot"]), st["scale"])
+		draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(1.3, 1.5, 1.5, float(st["alpha"])))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	# 6b. 飞剑落地墨溅（普通混合才画得出墨色）

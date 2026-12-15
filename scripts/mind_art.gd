@@ -395,7 +395,7 @@ func _draw_title_at(ci: CanvasItem, at: Vector2, alpha: float, size: float) -> v
 
 
 # 剑开天门压轴巨剑：天门裂开 → 巨剑拖着残影与风线贯地 → 插地颤鸣 → 化作灵光碎点散去。
-const GATE_AT := Vector2(0, -330)
+const GATE_AT := Vector2(0, -262)
 const SWORD_LAND := 1.21
 
 func _draw_sky_sword(ci: CanvasItem) -> void:

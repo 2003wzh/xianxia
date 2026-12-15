@@ -153,24 +153,18 @@ func _draw_cast_streaks(ci: CanvasItem, e: Dictionary) -> void:
 		ci.draw_circle(Vector2(x, head_y), w * 1.4, Color(1.0, 1.0, 0.95, al))
 
 
-# 落地墨痕：墨点抛起再落下，落地后留一圈淡墨晕。
+# 落地墨点：抛起再落下，落地后慢慢淡去。
 func _draw_impact_ink(ci: CanvasItem, e: Dictionary) -> void:
 	var t := float(e["t"])
 	var life := float(e["life"])
-	var size := float(e["size"])
 	var pos: Vector2 = e["pos"]
 	var fade := clampf((life - t) / 0.45, 0.0, 1.0)
-	var stain := _ease_out(clampf(t / 0.18, 0.0, 1.0))
-	ci.draw_set_transform(pos, 0.0, Vector2(1.0, 0.5))
-	ci.draw_circle(Vector2.ZERO, 22.0 * size * stain, Color(INK.r, INK.g, INK.b, 0.30 * fade))
-	ci.draw_circle(Vector2.ZERO, 12.0 * size * stain, Color(INK.r, INK.g, INK.b, 0.30 * fade))
-	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var fly := minf(t, 0.42)
 	for d in e["drops"]:
 		var v: Vector2 = d["vel"]
 		var p := pos + Vector2(v.x * fly, v.y * 0.55 * fly + 420.0 * fly * fly)
 		p.y = minf(p.y, pos.y + absf(v.x) * 0.12)
-		ci.draw_circle(p, float(d["r"]), Color(INK.r, INK.g, INK.b, 0.85 * fade))
+		ci.draw_circle(p, float(d["r"]), Color(INK.r, INK.g, INK.b, 0.75 * fade))
 
 
 # 贴地：剑气冲击环（压扁成透视椭圆）+ 放射状裂纹，裂纹先亮后暗。

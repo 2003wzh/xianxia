@@ -4,6 +4,8 @@ extends Node2D
 
 const MindArt = preload("res://scripts/mind_art.gd")
 var _mind_art: MindArt
+const SwordArtFX = preload("res://scripts/sword_art_fx.gd")
+var _sword_art := SwordArtFX.new()   # 万剑归宗剑阵 / 飞剑落地墨溅地裂（剑开天门巨剑落地也用）
 
 var world_root: Node2D
 var camera_shake := 0.0
@@ -22,6 +24,7 @@ var _rings: Array[Dictionary] = []        # 冲击波/时空涟漪环
 var _bolts: Array[Dictionary] = []        # 紫白锯齿连锁闪电
 var _ice_spikes: Array[Dictionary] = []   # 破土玄冰锥
 var _sky_swords: Array[Dictionary] = []   # 万剑归宗天降实质像素飞剑
+const SKY_SWORD_LINGER := 0.75            # 飞剑落地后插在地上颤鸣、淡出的时长（只影响画面）
 var _projectiles: Array[Dictionary] = []  # 回旋飞剑/分光剑影/冰棱/火弹
 var _strikes: Array[Dictionary] = []      # 霜天绝灭印 / 预警天降轰击
 var _float_texts: Array[Dictionary] = []  # 高清锐利飘字
@@ -67,6 +70,7 @@ func _init(p_world: Node2D = null) -> void:
 
 func clear_all() -> void:
 	_mind_art = null
+	_sword_art.clear()
 	_scars.clear()
 	_zones.clear()
 	_particles.clear()
@@ -91,6 +95,18 @@ func clear_all() -> void:
 		_vfx_top.queue_redraw()
 		_vfx_ground.queue_redraw()
 		_text_layer.queue_redraw()
+
+
+# 万剑归宗起手剑诀阵 + 剑气冲天（swords = 本次落下的飞剑数）
+func spawn_wanjian_cast(pos: Vector2, swords: int) -> void:
+	_ensure_vfx_layers()
+	_sword_art.spawn_wanjian_cast(pos, swords)
+
+
+# 飞剑落地的地裂、墨溅、冲击环；size 放大即为巨剑落地
+func spawn_sword_impact(pos: Vector2, size := 1.0) -> void:
+	_ensure_vfx_layers()
+	_sword_art.spawn_sword_impact(pos, size)
 
 
 func start_mind_art(caster: Node2D, id: String, level: int, attack: float) -> void:
@@ -132,6 +148,8 @@ func _process_impl(delta: float) -> void:
 	camera_shake = maxf(0.0, camera_shake - real_dt * 30.0)
 	if _mind_art != null and not _mind_art.advance(self, delta):
 		_mind_art = null
+	if not _sword_art.is_empty():
+		_sword_art.advance(delta)
 
 	# 0. 地面焦痕衰减
 	for i in range(_scars.size() - 1, -1, -1):
@@ -197,7 +215,7 @@ func _process_impl(delta: float) -> void:
 		if not bool(ss["landed"]) and float(ss["t"]) >= fall_t:
 			ss["landed"] = true
 			_land_sky_sword(ss)
-		if float(ss["t"]) >= fall_t + 0.34:
+		if float(ss["t"]) >= fall_t + SKY_SWORD_LINGER:
 			_sky_swords.remove_at(i)
 
 	# 6. 投射物（回旋飞剑 / 分光剑影 / 追踪冰棱 / 妖兽毒弹）
@@ -371,6 +389,7 @@ func _draw_vfx_layer(ground: bool) -> void:
 	var ci: Node2D = _vfx_ground if ground else _vfx_top
 	if _mind_art != null:
 		_mind_art.draw_layer(ci, ground)
+	_sword_art.draw_glow(ci, ground)
 	for v in _vfx:
 		if bool(v["ground"]) != ground or float(v["t"]) < 0.0:
 			continue
@@ -881,6 +900,7 @@ func __land_sky_sword_kind_impl(ss: Dictionary) -> void:
 	spawn_ring(pos, 52.0, Color(0.56, 0.98, 0.95), 0.24, 3.0)
 	spawn_dir_sparks(pos + Vector2(0, -12), Vector2.UP, 12, Color(0.62, 0.98, 0.98), 185.0, 1.2)
 	spawn_ground_scar(pos, "slash", 22.0, 2.6)
+	_sword_art.spawn_sword_impact(pos, 1.0)
 	for actor in _get_combatants():
 		if not is_instance_valid(actor) or bool(actor.get("is_dead")) or int(actor.get("team_id")) == team:
 			continue
@@ -1217,28 +1237,51 @@ func _draw_impl() -> void:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 			# 巨大冰晶砸落核心
 
-	# 6. 万剑归宗 · 天降实质像素飞剑
+	# 6. 万剑归宗 · 天降实质像素飞剑（天穹剑隙闪光 → 拖着残影贯下 → 插地颤鸣后消散）
 	for ss in _sky_swords:
 		var pos: Vector2 = ss["pos"]
 		var t: float = float(ss["t"])
 		var ft: float = float(ss["fall_t"])
 		var u := clampf(t / maxf(0.01, ft), 0.0, 1.0)
-		var al := 1.0 if t < ft else clampf(1.0 - (t - ft) / 0.34, 0.0, 1.0)
+		var landed_t := maxf(0.0, t - ft)
+		var al := 1.0 if t < ft else clampf(1.0 - (landed_t - 0.30) / (SKY_SWORD_LINGER - 0.30), 0.0, 1.0)
 		var y_cur := lerpf(pos.y - 250.0, pos.y - 16.0, u * u)
-		# 地面剑印落点预警
-		draw_set_transform(pos, 0.0, Vector2(1.0, 0.55))
-		draw_arc(Vector2.ZERO, 24.0 * (1.2 - 0.3 * u), 0.0, TAU, 24, Color(0.54, 0.96, 0.95, 0.82 * al), 2.2)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-		# 垂直剑虹光柱
-		draw_line(Vector2(pos.x, y_cur - 75.0), Vector2(pos.x, y_cur + 12.0), Color(0.45, 0.94, 0.96, 0.65 * al), 11.0)
-		draw_line(Vector2(pos.x, y_cur - 60.0), Vector2(pos.x, y_cur + 12.0), Color(0.98, 1.0, 1.0, 0.90 * al), 4.0)
-		# 实质像素飞剑剑尖朝下贯入！
-		var tex: Texture2D = ss["tex"]
-		if tex != null:
-			draw_set_transform(Vector2(pos.x, y_cur), PI * 0.75, Vector2(1.12, 1.12))
-			var sz := tex.get_size()
-			draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(1.15, 1.22, 1.25, al))
+		# 地面剑印落点预警（落地后收起）
+		if t < ft:
+			draw_set_transform(pos, 0.0, Vector2(1.0, 0.55))
+			draw_arc(Vector2.ZERO, 24.0 * (1.2 - 0.3 * u), 0.0, TAU, 24, Color(0.54, 0.96, 0.95, 0.82), 2.2)
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			# 天穹剑隙：飞剑现身处一点四芒星闪光
+			var glint := clampf(1.0 - u * 1.6, 0.0, 1.0)
+			if glint > 0.0:
+				var gp := Vector2(pos.x, pos.y - 262.0)
+				var gl := 16.0 * glint + 6.0
+				draw_line(gp + Vector2(-gl, 0), gp + Vector2(gl, 0), Color(0.80, 1.0, 0.98, glint), 2.0)
+				draw_line(gp + Vector2(0, -gl * 1.6), gp + Vector2(0, gl * 1.6), Color(0.80, 1.0, 0.98, glint), 2.0)
+				draw_circle(gp, 4.0 * glint + 1.0, Color(1.0, 1.0, 0.94, glint))
+			# 垂直剑虹光柱
+			draw_line(Vector2(pos.x, y_cur - 75.0), Vector2(pos.x, y_cur + 12.0), Color(0.45, 0.94, 0.96, 0.65), 11.0)
+			draw_line(Vector2(pos.x, y_cur - 60.0), Vector2(pos.x, y_cur + 12.0), Color(0.98, 1.0, 1.0, 0.90), 4.0)
+		var tex: Texture2D = ss["tex"]
+		if tex == null:
+			continue
+		var sz := tex.get_size()
+		if t < ft:
+			# 下落残影：越往上越淡，速度越快拉得越开
+			for k in range(1, 4):
+				var gy := y_cur - float(k) * (10.0 + 26.0 * u)
+				draw_set_transform(Vector2(pos.x, gy), PI * 0.75, Vector2(1.12, 1.12))
+				draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(0.55, 1.0, 0.96, 0.42 / float(k)))
+			draw_set_transform(Vector2(pos.x, y_cur), PI * 0.75, Vector2(1.12, 1.12))
+		else:
+			# 插地颤鸣：落地后剑身左右快速抖动、逐渐停稳，再淡去
+			var quiver := sin(landed_t * 46.0) * 0.07 * exp(-landed_t * 7.0)
+			draw_set_transform(Vector2(pos.x, y_cur), PI * 0.75 + quiver, Vector2(1.12, 1.12))
+		draw_texture_rect(tex, Rect2(-sz * 0.5, sz), false, Color(1.15, 1.22, 1.25, al))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 6b. 飞剑落地墨溅（普通混合才画得出墨色）
+	_sword_art.draw_ink(self)
 
 	# 7. 动态扫掠剑弧 & 穿刺光束 & 破罡十字绝杀
 	for s in _slashes:

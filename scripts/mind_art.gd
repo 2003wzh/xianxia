@@ -184,6 +184,9 @@ func _sky_sword_fall(fx: Node) -> void:
 	fx.spawn_dir_sparks(origin + Vector2(0, -10), Vector2.UP, 28, Color(0.60, 0.99, 0.96), 280.0, 1.65)
 	fx.spawn_sparks(origin + Vector2(0, -40), 17, Color(1.0, 0.94, 0.68), 195.0, 0.43, 110.0)
 	AssetDB.play_sfx("sword_ring", 0.02)
+	# 巨剑落地的地裂、墨溅与冲击环
+	if fx.has_method("spawn_sword_impact"):
+		fx.call("spawn_sword_impact", origin, 2.6)
 	for target in _targets():
 		_hit(fx, target, 2.0 + 0.16 * float(level - 1), 34.0, "sword")
 
@@ -391,14 +394,66 @@ func _draw_title_at(ci: CanvasItem, at: Vector2, alpha: float, size: float) -> v
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+# 剑开天门压轴巨剑：天门裂开 → 巨剑拖着残影与风线贯地 → 插地颤鸣 → 化作灵光碎点散去。
+const GATE_AT := Vector2(0, -330)
+const SWORD_LAND := 1.21
+
 func _draw_sky_sword(ci: CanvasItem) -> void:
-	if elapsed < 0.82 or elapsed > 1.62:
+	_draw_sky_gate(ci)
+	if elapsed < 0.82 or elapsed > 1.70:
 		return
-	var u := clampf((elapsed - 0.82) / 0.39, 0.0, 1.0)
-	var alpha := clampf((1.62 - elapsed) / 0.35, 0.0, 1.0)
+	var u := clampf((elapsed - 0.82) / (SWORD_LAND - 0.82), 0.0, 1.0)
+	var alpha := clampf((1.70 - elapsed) / 0.30, 0.0, 1.0)
 	var fall := u * u * (3.0 - 2.0 * u)
 	var at := origin + Vector2(0, lerpf(-200.0, -4.0, fall))
 	var angle := -0.03 + sin(elapsed * 4.0) * 0.012
+	if elapsed < SWORD_LAND:
+		# 风线：剑身两侧几道向上掠过的细线
+		for i in range(6):
+			var sx := (-1.0 if i % 2 == 0 else 1.0) * (34.0 + float(i) * 9.0)
+			var sy := -60.0 - float((i * 53) % 170) - fmod(elapsed * 900.0 + float(i) * 37.0, 80.0)
+			ci.draw_line(at + Vector2(sx, sy), at + Vector2(sx, sy - 70.0), Color(0.70, 1.0, 0.97, 0.55 * u), 1.6)
+		# 残影：越往上越淡
+		for k in range(1, 4):
+			var ghost := at + Vector2(0, -float(k) * (14.0 + 30.0 * u))
+			_draw_blade_ghost(ci, ghost, angle, 0.30 * u / float(k))
+	else:
+		# 插地颤鸣，0.2 秒内停稳
+		var lt := elapsed - SWORD_LAND
+		angle += sin(lt * 52.0) * 0.045 * exp(-lt * 9.0)
+	# 外层青光晕
+	_draw_blade_ghost(ci, at, angle, 0.22 * alpha, 1.35)
+	_draw_giant_blade(ci, at, angle, alpha)
+	ci.draw_line(origin + Vector2(-44, -7), origin + Vector2(44, -7), Color(0.65, 0.99, 0.94, alpha), 5.0)
+	ci.draw_line(origin + Vector2(-25, -1), origin + Vector2(25, -1), Color(1.0, 0.95, 0.76, alpha * 0.84), 2.0)
+	_draw_blade_motes(ci, at, angle)
+
+
+# 天门：巨剑现身前，阵心上空先裂开一道竖直金光缝，向两侧放出光芒，巨剑从缝里落下后合拢。
+func _draw_sky_gate(ci: CanvasItem) -> void:
+	if elapsed < 0.50 or elapsed > 1.10:
+		return
+	var open_u := clampf((elapsed - 0.50) / 0.28, 0.0, 1.0)
+	var close_u := clampf((elapsed - 0.86) / 0.24, 0.0, 1.0)
+	var width := 26.0 * _smooth(open_u) * (1.0 - _smooth(close_u))
+	var alpha := clampf(open_u * 2.0, 0.0, 1.0) * (1.0 - close_u)
+	if alpha <= 0.0:
+		return
+	var c := origin + GATE_AT
+	for i in range(9):
+		var ang := PI * 0.5 + (float(i) - 4.0) * 0.17
+		var ray_len := (90.0 + float((i * 37) % 50)) * _smooth(open_u)
+		ci.draw_line(c, c - Vector2.from_angle(ang) * ray_len, Color(1.0, 0.90, 0.58, 0.35 * alpha), 3.0)
+		ci.draw_line(c, c + Vector2.from_angle(ang) * ray_len * 0.6, Color(1.0, 0.90, 0.58, 0.20 * alpha), 2.0)
+	ci.draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0, -78), c + Vector2(width, 0), c + Vector2(0, 78), c + Vector2(-width, 0),
+	]), Color(1.0, 0.86, 0.46, 0.75 * alpha))
+	ci.draw_colored_polygon(PackedVector2Array([
+		c + Vector2(0, -64), c + Vector2(width * 0.45, 0), c + Vector2(0, 64), c + Vector2(-width * 0.45, 0),
+	]), Color(1.0, 1.0, 0.92, alpha))
+
+
+func _draw_giant_blade(ci: CanvasItem, at: Vector2, angle: float, alpha: float) -> void:
 	ci.draw_set_transform(at, angle, Vector2.ONE)
 	var blade_outline := PackedVector2Array([
 		Vector2(-9, -260), Vector2(-14, -222), Vector2(-22, -76),
@@ -427,8 +482,40 @@ func _draw_sky_sword(ci: CanvasItem) -> void:
 	ci.draw_line(Vector2(0, -262), Vector2(0, -289), Color(0.42, 0.96, 0.90, alpha), 4.0)
 	ci.draw_circle(Vector2.ZERO, 7.0, Color(1.0, 0.91, 0.55, alpha))
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	ci.draw_line(origin + Vector2(-44, -7), origin + Vector2(44, -7), Color(0.65, 0.99, 0.94, alpha), 5.0)
-	ci.draw_line(origin + Vector2(-25, -1), origin + Vector2(25, -1), Color(1.0, 0.95, 0.76, alpha * 0.84), 2.0)
+
+
+# 只画剑身轮廓的单色剪影，用作残影和外层光晕。
+func _draw_blade_ghost(ci: CanvasItem, at: Vector2, angle: float, alpha: float, grow := 1.0) -> void:
+	if alpha <= 0.0:
+		return
+	ci.draw_set_transform(at, angle, Vector2(grow, 1.0 + (grow - 1.0) * 0.15))
+	ci.draw_colored_polygon(PackedVector2Array([
+		Vector2(-9, -260), Vector2(-14, -222), Vector2(-22, -76),
+		Vector2(0, 0), Vector2(22, -76), Vector2(14, -222),
+		Vector2(8, -260), Vector2(0, -272),
+	]), Color(0.42, 0.96, 0.94, alpha))
+	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+# 收势：剑身自下而上碎成灵光小方点，向上飘散。
+func _draw_blade_motes(ci: CanvasItem, at: Vector2, angle: float) -> void:
+	var dissolve := clampf((elapsed - 1.38) / 0.32, 0.0, 1.0)
+	if dissolve <= 0.0:
+		return
+	var rot := Transform2D(angle, at)
+	for i in range(22):
+		var frac := fmod(float(i) * 0.618, 1.0)
+		if frac > dissolve:
+			continue
+		var local := Vector2(sin(float(i) * 2.3) * 14.0, -260.0 * frac)
+		var rise := (dissolve - frac) * 120.0
+		var p: Vector2 = rot * local + Vector2(sin(float(i) * 1.7 + elapsed * 6.0) * 6.0, -rise)
+		var a := clampf(1.0 - (dissolve - frac) * 2.2, 0.0, 1.0)
+		ci.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), Color(0.80, 1.0, 0.95, a))
+
+
+static func _smooth(u: float) -> float:
+	return u * u * (3.0 - 2.0 * u)
 
 
 func _draw_blood_phoenix(ci: CanvasItem) -> void:

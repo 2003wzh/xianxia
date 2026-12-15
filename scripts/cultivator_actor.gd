@@ -1704,6 +1704,7 @@ func _cast_school_skill_kind_impl(sk_id: String, lv: int, target_world_pos: Vect
 			var total_mk := 0
 			for foe in _get_enemies_in_radius(global_position, 440.0):
 				total_mk += detonate_target_sword_marks(foe, lv)
+			fx_mgr.spawn_wanjian_cast(global_position, total_mk if total_mk > 0 else 3)
 			if total_mk > 0:
 				fx_mgr.spawn_float_text(global_position, "万剑归宗·%d剑！" % total_mk, Color(0.56, 0.98, 0.95), true, 1.0)
 			else:

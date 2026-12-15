@@ -985,7 +985,8 @@ func _run_fx_test() -> void:
 	var fx := world.fx_mgr
 	var cases := [
 		["普攻剑弧", "slash", 0.16], ["突刺剑芒", "thrust", 0.07], ["破罡绝杀", "execute", 0.10],
-		["闪身", "dash", 0.08], ["分光化影", "sk_fenghua", 0.22], ["万剑归宗", "sk_wanjian", 0.42],
+		["闪身", "dash", 0.08], ["分光化影", "sk_fenghua", 0.22], ["万剑归宗", "sk_wanjian", 0.42], ["万剑归宗·落地", "sk_wanjian", 0.62],
+		["剑开天门·天门", "mind_taibai", 0.80], ["剑开天门·巨剑", "mind_taibai", 1.06], ["剑开天门·落地", "mind_taibai", 1.34],
 		["青莲剑域", "sk_qinglian", 0.7], ["焚山裂地", "sk_fenshan", 0.2], ["业火红莲", "sk_yehuo", 0.16],
 		["赤炎护心罡", "sk_chiyan_gang", 0.7], ["玄冰刺骨", "sk_bingci", 0.42], ["沧澜寒雾", "sk_hanwu", 0.6],
 		["霜天绝灭·蓄", "sk_shuangtian", 0.22], ["霜天绝灭·落", "sk_shuangtian", 0.55], ["九霄天劫·蓄", "sk_tianjie", 0.2],
@@ -1017,6 +1018,8 @@ func _run_fx_test() -> void:
 				fx.spawn_thrust_beam(o, o + dir * 150.0, Color(0.55, 0.96, 0.94), 16.0)
 			"execute":
 				fx.spawn_execute_cross(foes[1].global_position + Vector2(0, -28))
+			"mind_taibai":
+				fx.start_mind_art(pl, "xf_taibai", 3, 60.0)
 			"dash":
 				fx.spawn_vfx("dash", base + Vector2(0, -6), {"ground": true, "rot": 0.0, "scale": 0.75, "color": Color(0.92, 0.90, 0.84, 0.85), "life": 0.34})
 			_:

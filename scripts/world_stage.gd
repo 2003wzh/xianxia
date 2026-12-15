@@ -22,6 +22,7 @@ var ground_layer: Node2D # 贴地装饰层（蒲团/传送阵光圈）：画在�
 var fx_mgr: CombatFX
 var ambient_mod: CanvasModulate
 var cam: Camera2D
+var _punch_on := false
 var player: CultivatorActor
 
 var map_w := 32
@@ -63,6 +64,25 @@ func _ready() -> void:
 
 	ambient_mod = CanvasModulate.new()
 	add_child(ambient_mod)
+
+	# 2D 泛光：只让亮度超过 1 的部分（叠加的剑光、HDR 特效色）发光，普通贴图不受影响
+	var env := Environment.new()
+	env.background_mode = Environment.BG_CANVAS
+	env.glow_enabled = true
+	env.glow_intensity = 0.9
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.0
+	env.glow_hdr_scale = 2.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.set_glow_level(0, 0.0)
+	env.set_glow_level(1, 1.0)
+	env.set_glow_level(2, 1.0)
+	env.set_glow_level(3, 0.8)
+	env.set_glow_level(4, 0.5)
+	var world_env := WorldEnvironment.new()
+	world_env.environment = env
+	add_child(world_env)
 
 	cam = Camera2D.new()
 	cam.position_smoothing_enabled = true
@@ -1267,6 +1287,11 @@ func _process_impl(delta: float) -> void:
 			var s := fx_mgr.camera_shake
 			target_cam += Vector2(randf_range(-s, s), randf_range(-s, s))
 		cam.global_position = target_cam
+	# 大招落地镜头瞬间推近再回弹
+	if fx_mgr != null and (fx_mgr.camera_punch > 0.0 or _punch_on):
+		var z := 1.0 + fx_mgr.camera_punch
+		cam.zoom = Vector2(z, z)
+		_punch_on = fx_mgr.camera_punch > 0.0
 
 	# 更新林间萤火灵尘
 	for ff in _fireflies:

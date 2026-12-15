@@ -214,18 +214,43 @@ func _ready() -> void:
 		_inkify(r)
 	get_tree().node_added.connect(_on_node_added)
 
-	GameState.inventory_changed.connect(refresh_all_slots)
-	GameState.inventory_changed.connect(func(): m2.refresh_city())
-	GameState.stats_changed.connect(func(): m2.refresh_city())
-	GameState.inventory_changed.connect(func(): sect.refresh())
-	GameState.stats_changed.connect(func(): sect.refresh())
-	GameState.stats_changed.connect(refresh_stats)
+	GameState.inventory_changed.connect(_mark_ui_dirty.bind(true, false))
+	GameState.stats_changed.connect(_mark_ui_dirty.bind(false, true))
 	GameState.skills_changed.connect(refresh_comprehension_panel)
 	GameState.toast_requested.connect(show_toast)
 	GameState.permadeath_triggered.connect(_show_epitaph)
 
 	refresh_all_slots()
 	refresh_stats()
+
+
+# 背包 / 属性变化合并到本帧末尾统一刷新一次：
+# 回春持续回血时每个物理帧都会发 stats_changed，一次范围技能也会连发好几次 inventory_changed，
+# 逐次直接刷新会在同一帧里重复重建格子、重排文字
+var _inv_dirty := false
+var _stats_dirty := false
+
+
+func _mark_ui_dirty(inv: bool, stats: bool) -> void:
+	var was_pending := _inv_dirty or _stats_dirty
+	_inv_dirty = _inv_dirty or inv
+	_stats_dirty = _stats_dirty or stats
+	if not was_pending:
+		_flush_ui_dirty.call_deferred()
+
+
+func _flush_ui_dirty() -> void:
+	var inv := _inv_dirty
+	var stats := _stats_dirty
+	_inv_dirty = false
+	_stats_dirty = false
+	if inv:
+		refresh_all_slots()
+	if stats:
+		refresh_stats()
+	if inv or stats:
+		m2.refresh_city()
+		sect.refresh()
 
 
 func is_modal_open() -> bool:
@@ -343,7 +368,7 @@ func _process_impl(_delta: float) -> void:
 		state_pill.visible = not st_txt.is_empty()
 		if state_pill.visible:
 			lbl_state_pill.text = st_txt
-			lbl_state_pill.add_theme_color_override("font_color", st_col)
+			_set_font_color(lbl_state_pill, st_col)
 
 		# 实时刷新护盾条 & 妖王 Boss 顶部大血条 & 动态战斗准星
 		if is_instance_valid(world_ref.player):
@@ -361,7 +386,7 @@ func _process_impl(_delta: float) -> void:
 		if boss_bar_box.visible and boss != null:
 			var enr := bool(boss.get("enraged"))
 			lbl_boss_name.text = ("【狂暴妖王】%s · 二连扑击" if enr else "【妖王】%s") % String(boss.get("monster_name"))
-			lbl_boss_name.add_theme_color_override("font_color", Color(1.0, 0.62, 1.0) if enr else Color.WHITE)
+			_set_font_color(lbl_boss_name, Color(1.0, 0.62, 1.0) if enr else Color.WHITE)
 			bar_boss_hp.max_value = maxf(1.0, float(boss.get("max_hp")))
 			bar_boss_hp.value = float(boss.get("hp"))
 			bar_boss_poise.max_value = maxf(1.0, float(boss.get("max_poise")))
@@ -380,11 +405,19 @@ func _process_impl(_delta: float) -> void:
 			var ss := sec % 60
 			if sec > 0:
 				lbl_raid_timer.text = "煞气合围 %02d:%02d" % [mm, ss]
-				lbl_raid_timer.add_theme_color_override("font_color", Color(0.96, 0.55, 0.45) if sec < 45 else C_TEXT)
+				_set_font_color(lbl_raid_timer, Color(0.96, 0.55, 0.45) if sec < 45 else C_TEXT)
 			else:
 				lbl_raid_timer.text = "煞气蚀骨中！速撤！"
-				lbl_raid_timer.add_theme_color_override("font_color", Color(1.0, 0.32, 0.30))
+				_set_font_color(lbl_raid_timer, Color(1.0, 0.32, 0.30))
 			lbl_raid_compass.visible = false
+
+
+# 每帧刷新的标签只在颜色真的变了时才改：add_theme_color_override 每次都会触发主题变更通知，
+# 让 Label 重新排版文字、容器重新布局，放在 _process 里等于每帧白白重排一次
+func _set_font_color(c: Control, col: Color) -> void:
+	if c.has_theme_color_override("font_color") and c.get_theme_color("font_color") == col:
+		return
+	c.add_theme_color_override("font_color", col)
 
 
 func _dir_arrow(v: Vector2) -> String:
@@ -1164,7 +1197,7 @@ func _update_combat_extras(delta: float) -> void:
 	obj_card.offset_top = 294 if in_raid else 100
 	if in_raid:
 		lbl_sense.text = minimap.sense_text
-		lbl_sense.add_theme_color_override("font_color", minimap.sense_col)
+		_set_font_color(lbl_sense, minimap.sense_col)
 	# 情报卡顶替目标卡片的位置
 	target_card.offset_top = 294 if in_raid else 100
 	target_card.offset_bottom = target_card.offset_top + 118
@@ -1181,7 +1214,7 @@ func _update_combat_extras(delta: float) -> void:
 		lbl_combo.scale = lbl_combo.scale.lerp(Vector2.ONE, minf(1.0, delta * 12.0))
 		lbl_combo.modulate.a = clampf((2.6 - since) / 0.6, 0.0, 1.0)
 		var heat := clampf((cc - 3) / 17.0, 0.0, 1.0)
-		lbl_combo.add_theme_color_override("font_color", Color(0.98, 0.95, 0.88).lerp(Color(1.0, 0.36, 0.24), heat))
+		_set_font_color(lbl_combo, Color(0.98, 0.95, 0.88).lerp(Color(1.0, 0.36, 0.24), heat))
 	else:
 		lbl_combo.visible = false
 	# 目标与收获
@@ -2602,10 +2635,10 @@ func refresh_stats() -> void:
 		conceal_badge.visible = GameState.conceal_on
 		if GameState.concealing():
 			conceal_badge_lbl.text = "示人 %s  " % GameState.realm_text(GameState.shown_realm())
-			conceal_badge_lbl.add_theme_color_override("font_color", Color(0.62, 0.90, 0.82))
+			_set_font_color(conceal_badge_lbl, Color(0.62, 0.90, 0.82))
 		else:
 			conceal_badge_lbl.text = "藏锋已露  "
-			conceal_badge_lbl.add_theme_color_override("font_color", Color(0.96, 0.52, 0.42))
+			_set_font_color(conceal_badge_lbl, Color(0.96, 0.52, 0.42))
 	if med_panel != null and med_panel.visible and med_tab == "lianxi":
 		_refresh_lianxi()
 	var loc_txt := GameState.cave_name() if GameState.current_location == "cave" else ("仙城·青阳城" if GameState.current_location == "city" else ("凌霄宗·" + GameState.sect_area_name(GameState.sect_area) if GameState.current_location == "sect" else ("凌霄宗·外门擂台" if GameState.current_location == "duel" else "险地·黑风林")))
@@ -2625,7 +2658,7 @@ func refresh_stats() -> void:
 	lbl_xp.text = "修为 %d / %d%s" % [GameState.xp, need_xp, "（可破境）" if GameState.can_breakthrough() else ""]
 
 	lbl_lifefire.text = "命火 %d 天" % GameState.life_fire
-	lbl_lifefire.add_theme_color_override("font_color", Color(1.0, 0.36, 0.32) if GameState.life_fire <= 15 else Color(0.95, 0.72, 0.38))
+	_set_font_color(lbl_lifefire, Color(1.0, 0.36, 0.32) if GameState.life_fire <= 15 else Color(0.95, 0.72, 0.38))
 	lbl_stones.text = "灵石 %d" % GameState.spirit_stones
 
 	if lbl_mind_badge != null:

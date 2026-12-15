@@ -109,10 +109,14 @@ func _process_impl(delta: float) -> void:
 		var hr := GameState.hp / maxf(1.0, GameState.max_hp)
 		var base := clampf((0.32 - hr) / 0.32, 0.0, 1.0)
 		var beat := 0.82 + 0.18 * sin(Time.get_ticks_msec() * (0.006 + base * 0.006))
-		_vig_mat.set_shader_parameter("amt", base * beat * 0.95)
+		var vig_amt := base * beat * 0.95
+		_vig_mat.set_shader_parameter("amt", vig_amt)
+		# 气血充足时墨晕完全透明，整屏着色器仍会逐像素跑一遍：直接隐藏省掉这层全屏绘制
+		_vig.visible = vig_amt > 0.001
 	else:
 		_sensed = []
 		_vig_mat.set_shader_parameter("amt", 0.0)
+		_vig.visible = false
 	var blocked := hud != null and hud.is_modal_open()
 	_marks.visible = not blocked
 	_marks.queue_redraw()

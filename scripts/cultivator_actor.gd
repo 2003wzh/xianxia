@@ -2119,10 +2119,11 @@ func _process_ai_control(delta: float) -> Vector2:
 			_ai_pending_action = ""
 		return Vector2.ZERO
 
-	# 残血嗑药
-	if hp < max_hp * 0.38:
+	# 残血嗑药（服后 4 秒内不再服：否则一口回不过 38% 线时会在连续几帧里把整袋丹药吞光）
+	if hp < max_hp * 0.38 and float(ai_cd_timers.get("pill", 0.0)) <= 0.0:
 		for i in range(ai_bag.size()):
 			if ai_bag[i].get("id") == "pill_huiyuan":
+				ai_cd_timers["pill"] = 4.0
 				heal_hp(48.0, true)
 				if fx_mgr != null:
 					fx_mgr.spawn_bark(global_position, "先服回元丹！", Color(0.55, 0.94, 0.65))

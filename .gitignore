@@ -1,0 +1,18 @@
+.godot/
+preview_shots/
+tools/.env.local
+tools/gen_raw/
+*.tmp
+# 本地密钥与环境
+.env
+.env.*
+# 导出产物与系统文件
+export/
+build/
+*.log
+__pycache__/
+Thumbs.db
+.DS_Store
+# Sonniss 音效授权不允许再分发原始素材，公开仓库不收录（缺失时游戏静音运行）
+assets/sfx/*.wav
+assets/sfx/*.wav.import

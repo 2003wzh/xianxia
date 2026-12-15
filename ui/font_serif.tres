@@ -1,0 +1,6 @@
+[gd_resource type="SystemFont" format=3]
+
+[resource]
+font_names = PackedStringArray("STZhongsong", "Songti SC", "SimSun", "KaiTi", "FangSong", "Noto Serif CJK SC", "serif")
+font_weight = 600
+subpixel_positioning = 1

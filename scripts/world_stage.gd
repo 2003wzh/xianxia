@@ -1286,7 +1286,6 @@ func _process_impl(delta: float) -> void:
 				GameState.toast_requested.emit("煞气蚀骨！速找古传送阵或捏碎神行遁符撤离！", Color(0.96, 0.35, 0.35))
 
 	_update_nearest_interactable(delta)
-	queue_redraw()
 
 
 func _update_nearest_interactable(delta: float) -> void:

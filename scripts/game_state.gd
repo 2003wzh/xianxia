@@ -946,6 +946,7 @@ func add_item_to_player(item: Dictionary) -> bool:
 	if item.is_empty():
 		return false
 	var max_st := int(item.get("max_stack", 1))
+	var merged_any := false
 	if max_st > 1:
 		for arr in [hotbar, backpack]:
 			for i in range(arr.size()):
@@ -955,6 +956,7 @@ func add_item_to_player(item: Dictionary) -> bool:
 					var take := mini(space, int(item.get("count", 1)))
 					sl["count"] = int(sl["count"]) + take
 					item["count"] = int(item.get("count", 1)) - take
+					merged_any = true
 					if int(item["count"]) <= 0:
 						inventory_changed.emit()
 						return true
@@ -968,6 +970,9 @@ func add_item_to_player(item: Dictionary) -> bool:
 					gongfa_looted += 1
 				inventory_changed.emit()
 				return true
+	# 只并进去一部分、剩下的放不下：已并入的那部分也要让格子刷新出来
+	if merged_any:
+		inventory_changed.emit()
 	toast_requested.emit("储物囊已满！请丢弃杂物或整理快捷栏", Color(0.95, 0.45, 0.38))
 	return false
 

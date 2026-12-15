@@ -172,7 +172,22 @@ func char_sheet_tex(action: String, dir: String, outfit_suffix := "") -> Texture
 	return t
 
 
+# 每个角色每帧绘制都要查一次切帧信息（残影还会再查），结果只取决于参数和贴图，算一次缓存起来
+# 返回的字典是共享的，调用方只读不改
+var _sheet_info_cache := {}
+
+
 func char_sheet_info(action: String, dir: String, outfit_suffix := "") -> Dictionary:
+	var key := action + "|" + dir + "|" + outfit_suffix
+	var hit: Variant = _sheet_info_cache.get(key)
+	if hit != null:
+		return hit
+	var info := _build_sheet_info(action, dir, outfit_suffix)
+	_sheet_info_cache[key] = info
+	return info
+
+
+func _build_sheet_info(action: String, dir: String, outfit_suffix: String) -> Dictionary:
 	var act_meta: Dictionary = CHAR_SHEET_META.get(action, {})
 	var use_dir := dir
 	if not act_meta.has(use_dir):

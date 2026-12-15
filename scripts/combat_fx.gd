@@ -430,7 +430,12 @@ func trigger_slowmo(duration := 0.28, scale := 0.25) -> void:
 	_slowmo_scale = scale
 
 
+# 粒子上限：大招叠放、多把飞剑拖尾时火花会成百上千地涨，满了就不再新增，避免逐粒更新/绘制拖垮帧率
+const MAX_PARTICLES := 900
+
+
 func spawn_sparks(pos: Vector2, count: int, color: Color, speed := 140.0, life := 0.28, grav := 0.0) -> void:
+	count = mini(count, MAX_PARTICLES - _particles.size())
 	for _i in range(count):
 		var ang := randf() * TAU
 		var spd := randf_range(speed * 0.35, speed)
@@ -448,6 +453,7 @@ func spawn_sparks(pos: Vector2, count: int, color: Color, speed := 140.0, life :
 # 方向性切线刀花（顺着击打方向飞溅，打击质感远胜360度乱炸！）
 func spawn_dir_sparks(pos: Vector2, dir: Vector2, count: int, color: Color, speed := 220.0, spread_rad := 0.72) -> void:
 	var base_a := dir.angle() if dir.length_squared() > 0.01 else 0.0
+	count = mini(count, MAX_PARTICLES - _particles.size())
 	for _i in range(count):
 		var a := base_a + randf_range(-spread_rad, spread_rad)
 		var spd := randf_range(speed * 0.45, speed * 1.15)
